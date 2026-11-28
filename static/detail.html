@@ -16,75 +16,159 @@
 <main>
   <div class="filters">
     <select id="fCity"><option value="">全部城市</option></select>
-    <select id="fSource">
-      <option value="">全部来源</option><option>boss</option><option>51job</option>
-    </select>
+    <select id="fSource"><option value="">全部来源</option></select>
     <select id="fStatus">
-      <option value="">全部状态</option><option value="applied">已投递</option>
-      <option value="skipped">跳过</option><option value="failed">失败</option>
+      <option value="">全部状态</option>
+      <option value="applied">已投递 (applied)</option>
+      <option value="uncertain">待确认 (uncertain)</option>
+      <option value="verified">已核实 (verified)</option>
+      <option value="skipped">跳过 (skipped)</option>
+      <option value="failed">失败 (failed)</option>
     </select>
     <input id="fKw" placeholder="搜索岗位/关键词/公司" style="min-width:200px">
-    <button onclick="go(1)">筛选</button>
+    <label class="chk-label"><input type="checkbox" id="fShowSkipped"> 显示 SKIPPED</label>
+    <button type="button" id="btnFilter">筛选</button>
   </div>
   <div class="panel">
-    <table>
-      <thead><tr>
-        <th>时间</th><th>来源</th><th>状态</th><th>城市</th><th>公司</th>
-        <th>岗位</th><th>薪资</th><th>分</th><th>关键词</th><th>原因</th>
-      </tr></thead>
-      <tbody id="rows"></tbody>
-    </table>
+    <div class="table-scroll">
+      <table>
+        <thead><tr>
+          <th>时间</th><th>来源</th><th>状态</th><th>城市</th><th>公司</th>
+          <th>岗位</th><th>薪资</th><th>分</th><th>关键词</th><th>原因</th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
     <div class="empty" id="empty" style="display:none">没有匹配记录</div>
     <div class="pager" id="pager"></div>
   </div>
 </main>
 <script>
-let page = 1, pageSize = 50;
+const ALLOWED_STATUSES = new Set(["applied", "skipped", "failed", "uncertain", "verified"]);
+let page = 1;
+const pageSize = 50;
 
-async function loadCities() {
+async function loadFilters() {
   const d = await (await fetch("/api/overview")).json();
-  const sel = document.getElementById("fCity");
-  d.cities.forEach(c => {
+  const citySel = document.getElementById("fCity");
+  (d.cities || []).forEach(c => {
     const o = document.createElement("option");
-    o.value = o.textContent = c.city;
-    sel.appendChild(o);
+    o.value = c.city;
+    o.textContent = c.city;
+    citySel.appendChild(o);
+  });
+  const srcSel = document.getElementById("fSource");
+  (d.sources || []).forEach(s => {
+    const o = document.createElement("option");
+    o.value = s.source;
+    o.textContent = s.source;
+    srcSel.appendChild(o);
   });
 }
 
+function renderRow(r) {
+  const tr = document.createElement("tr");
+
+  const tsTd = document.createElement("td");
+  tsTd.textContent = (r.ts || "").slice(0, 16).replace("T", " ");
+
+  const srcTd = document.createElement("td");
+  srcTd.textContent = r.source || "";
+
+  const statusTd = document.createElement("td");
+  const statusNorm = String(r.status || "").toLowerCase();
+  const badge = document.createElement("span");
+  badge.className = `badge ${ALLOWED_STATUSES.has(statusNorm) ? statusNorm : "unknown"}`;
+  badge.textContent = r.status || "";
+  statusTd.appendChild(badge);
+
+  const cityTd = document.createElement("td");
+  cityTd.textContent = r.city || "";
+
+  const compTd = document.createElement("td");
+  compTd.className = "wrap";
+  compTd.textContent = r.company || "";
+
+  const jobTd = document.createElement("td");
+  jobTd.className = "wrap";
+  jobTd.textContent = r.job || "";
+
+  const salTd = document.createElement("td");
+  salTd.textContent = r.salary_raw || "";
+
+  const scoreTd = document.createElement("td");
+  scoreTd.textContent = r.score != null ? String(r.score) : "";
+
+  const kwTd = document.createElement("td");
+  kwTd.className = "wrap";
+  kwTd.textContent = r.keyword || "";
+
+  const reasonTd = document.createElement("td");
+  reasonTd.className = "wrap";
+  reasonTd.textContent = r.reason || "";
+
+  tr.append(tsTd, srcTd, statusTd, cityTd, compTd, jobTd, salTd, scoreTd, kwTd, reasonTd);
+  return tr;
+}
+
+function renderPager(d) {
+  const pager = document.getElementById("pager");
+  const pages = d.total_pages || Math.max(1, Math.ceil((d.total || 0) / pageSize));
+
+  const prevBtn = document.createElement("button");
+  prevBtn.type = "button";
+  prevBtn.textContent = "上一页";
+  prevBtn.disabled = page <= 1;
+  prevBtn.addEventListener("click", () => go(page - 1));
+
+  const info = document.createElement("span");
+  info.textContent = `第 ${page} / ${pages} 页 · 共 ${(d.total || 0).toLocaleString()} 条`;
+
+  const nextBtn = document.createElement("button");
+  nextBtn.type = "button";
+  nextBtn.textContent = "下一页";
+  nextBtn.disabled = page >= pages;
+  nextBtn.addEventListener("click", () => go(page + 1));
+
+  pager.replaceChildren(prevBtn, info, nextBtn);
+}
+
 async function go(p) {
-  page = p;
+  page = Math.max(1, p);
   const city = document.getElementById("fCity").value;
   const source = document.getElementById("fSource").value;
   const status = document.getElementById("fStatus").value;
   const kw = document.getElementById("fKw").value.trim();
-  const q = new URLSearchParams({ page, page_size: pageSize, city, source, status, kw });
-  const d = await (await fetch(`/api/detail?${q}`)).json();
-  const tbody = document.getElementById("rows");
-  tbody.innerHTML = "";
-  document.getElementById("empty").style.display = d.items.length ? "none" : "block";
-  d.items.forEach(r => {
-    const tr = document.createElement("tr");
-    tr.innerHTML = `
-      <td>${(r.ts || "").slice(0, 16).replace("T", " ")}</td>
-      <td>${r.source}</td>
-      <td><span class="badge ${r.status}">${r.status}</span></td>
-      <td>${r.city || ""}</td>
-      <td class="wrap">${r.company || ""}</td>
-      <td class="wrap">${r.job || ""}</td>
-      <td>${r.salary_raw || ""}</td>
-      <td>${r.score != null ? r.score : ""}</td>
-      <td class="wrap">${r.keyword || ""}</td>
-      <td class="wrap">${r.reason || ""}</td>`;
-    tbody.appendChild(tr);
+  const showSkipped = document.getElementById("fShowSkipped").checked;
+
+  const params = new URLSearchParams({
+    page: String(page),
+    page_size: String(pageSize),
+    city,
+    source,
+    status,
+    kw,
   });
-  const pages = Math.max(1, Math.ceil(d.total / pageSize));
-  document.getElementById("pager").innerHTML = `
-    <button onclick="go(${page - 1})" ${page <= 1 ? "disabled" : ""}>上一页</button>
-    <span>第 ${page} / ${pages} 页 · 共 ${d.total.toLocaleString()} 条</span>
-    <button onclick="go(${page + 1})" ${page >= pages ? "disabled" : ""}>下一页</button>`;
+  if (!showSkipped && !status) {
+    params.set("hide_skipped", "1");
+  }
+
+  const d = await (await fetch(`/api/detail?${params}`)).json();
+  const tbody = document.getElementById("rows");
+  tbody.replaceChildren();
+  const items = Array.isArray(d.items) ? d.items : [];
+  document.getElementById("empty").style.display = items.length ? "none" : "block";
+  items.forEach(r => tbody.appendChild(renderRow(r)));
+  renderPager(d);
 }
 
-loadCities().then(() => go(1));
+document.getElementById("btnFilter").addEventListener("click", () => go(1));
+document.getElementById("fShowSkipped").addEventListener("change", () => go(1));
+document.getElementById("fKw").addEventListener("keydown", e => {
+  if (e.key === "Enter") go(1);
+});
+
+loadFilters().then(() => go(1));
 </script>
 </body>
 </html>

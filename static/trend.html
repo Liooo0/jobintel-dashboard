@@ -15,28 +15,63 @@
 </header>
 <main>
   <div class="panel">
-    <h2>按天投递量（最近 <span id="daysLabel">30</span> 天）</h2>
+    <h2>按天投递量（最近 <span id="daysLabel">30</span> 个有记录日）</h2>
     <div class="filters" id="dayBtns">
-      <button onclick="setDays(7)">7天</button>
-      <button onclick="setDays(30)">30天</button>
-      <button onclick="setDays(90)">90天</button>
+      <button type="button" data-days="7">7天</button>
+      <button type="button" data-days="30" class="active">30天</button>
+      <button type="button" data-days="90">90天</button>
     </div>
     <div id="trendChart"></div>
   </div>
 </main>
 <script src="/static/js/charts.js"></script>
 <script>
+const SOURCE_COLORS = {
+  boss: "#4f8cff",
+  "51job": "#8fd460",
+  direct_mail: "#22c3d6",
+  liepin: "#a06bff",
+};
 let days = 30;
+
+function updateActiveButtons() {
+  document.querySelectorAll("#dayBtns button[data-days]").forEach(btn => {
+    btn.classList.toggle("active", Number(btn.dataset.days) === days);
+  });
+}
+
 async function load() {
   const d = await (await fetch(`/api/trend?days=${days}`)).json();
-  document.getElementById("daysLabel").textContent = days;
-  line(document.getElementById("trendChart"), d.days.map(x => x.d.slice(5)), [
-    { name: "boss", values: d.days.map(x => x.boss), color: "#4f8cff" },
-    { name: "51job", values: d.days.map(x => x.j51), color: "#8fd460" },
-    { name: "已投递", values: d.days.map(x => x.applied), color: "#ffb020" },
-  ]);
+  document.getElementById("daysLabel").textContent = String(days);
+  updateActiveButtons();
+
+  const sources = Array.isArray(d.sources) ? d.sources : [];
+  const dayRows = Array.isArray(d.days) ? d.days : [];
+  const series = sources.map((src, idx) => ({
+    name: src,
+    values: dayRows.map(x => (x.by_source && x.by_source[src]) || 0),
+    color: SOURCE_COLORS[src] || PALETTE[idx % PALETTE.length],
+  }));
+  series.push({
+    name: "有效投递",
+    values: dayRows.map(x => x.applied || 0),
+    color: "#ffb020",
+  });
+
+  line(
+    document.getElementById("trendChart"),
+    dayRows.map(x => x.d.slice(5)),
+    series
+  );
 }
-function setDays(n) { days = n; load(); }
+
+document.querySelectorAll("#dayBtns button[data-days]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    days = Number(btn.dataset.days) || 30;
+    load();
+  });
+});
+
 load();
 </script>
 </body>

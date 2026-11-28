@@ -15,6 +15,16 @@
 </header>
 <main>
   <div class="kpis" id="kpis"></div>
+
+  <div class="panel" style="margin-bottom:14px">
+    <h2>
+      <span>真实投递漏斗</span>
+      <span class="sub-title" id="funnelHint">有效投递 → 已读 → 回复 → 约面</span>
+    </h2>
+    <div class="funnel-steps" id="funnelSteps"></div>
+    <div class="funnel-footer" id="funnelFooter"></div>
+  </div>
+
   <div class="grid2">
     <div class="panel"><h2>状态分布</h2><div class="donut-wrap" id="statusChart"></div></div>
     <div class="panel"><h2>来源分布</h2><div id="sourceBars"></div></div>
@@ -24,27 +34,202 @@
     <div class="panel"><h2>投递关键词 Top10</h2><div id="kwBars"></div></div>
     <div class="panel"><h2>薪资分布（月薪）</h2><div id="salaryBars"></div></div>
   </div>
-  <div class="panel" style="margin-top:14px"><h2>近 7 天已投递</h2><div id="weekLine"></div></div>
+  <div class="panel" style="margin-top:14px">
+    <h2 id="weekTitle">近 7 天有效投递</h2>
+    <div id="weekLine"></div>
+  </div>
+  <div class="panel" style="margin-top:14px">
+    <h2>
+      <span>Top 去重公司</span>
+      <span class="sub-title" id="companySummary"></span>
+    </h2>
+    <div class="table-scroll">
+      <table>
+        <thead><tr>
+          <th>公司</th><th>有效投递</th><th>已读/回复/约面</th><th>来源</th><th>城市</th><th>代表岗位</th><th>最近投递</th>
+        </tr></thead>
+        <tbody id="companyRows"></tbody>
+      </table>
+    </div>
+  </div>
 </main>
 <script src="/static/js/charts.js"></script>
 <script>
+function fmtRate(rate) {
+  const pct = (Number(rate) || 0) * 100;
+  return pct >= 10 || pct === 0 ? `${pct.toFixed(1)}%` : `${pct.toFixed(2)}%`;
+}
+
+function makeKpiCard(numText, numClass, labText, subText) {
+  const card = document.createElement("div");
+  card.className = "kpi";
+
+  const num = document.createElement("div");
+  num.className = numClass ? `num ${numClass}` : "num";
+  num.textContent = numText;
+
+  const lab = document.createElement("div");
+  lab.className = "lab";
+  lab.textContent = labText;
+
+  const sub = document.createElement("div");
+  sub.className = "sub";
+  sub.textContent = subText;
+
+  card.append(num, lab, sub);
+  return card;
+}
+
+function renderFunnel(d) {
+  const f = d.funnel || {};
+  const eff = Number(f.effective_applied) || 0;
+  const hasEng = Boolean(f.has_engagement_data);
+  const rates = f.rates || {};
+
+  const kpis = document.getElementById("kpis");
+  kpis.replaceChildren(
+    makeKpiCard(
+      eff.toLocaleString(),
+      "ok",
+      "有效投递",
+      `去重 ${(f.unique_companies || 0).toLocaleString()} 家公司`
+    ),
+    makeKpiCard(
+      hasEng ? (f.read || 0).toLocaleString() : "—",
+      "",
+      "已读",
+      hasEng ? `已读率 ${fmtRate(rates.read_rate)}` : "无互动字段"
+    ),
+    makeKpiCard(
+      hasEng ? (f.replied || 0).toLocaleString() : "—",
+      "",
+      "回复",
+      hasEng ? `回复率 ${fmtRate(rates.reply_rate)}` : "无互动字段"
+    ),
+    makeKpiCard(
+      hasEng ? (f.interview || 0).toLocaleString() : "—",
+      "warn",
+      "约面",
+      hasEng ? `约面率 ${fmtRate(rates.interview_rate)}` : "无互动字段"
+    )
+  );
+
+  const stepsEl = document.getElementById("funnelSteps");
+  stepsEl.replaceChildren();
+  const base = Math.max(eff, 1);
+  const steps = [
+    { name: "有效投递", count: eff, color: "#34c98f", note: "100%" },
+    { name: "已读", count: f.read || 0, color: "#4f8cff", note: hasEng ? fmtRate(rates.read_rate) : "—" },
+    { name: "回复", count: f.replied || 0, color: "#a06bff", note: hasEng ? fmtRate(rates.reply_rate) : "—" },
+    { name: "约面", count: f.interview || 0, color: "#ffb020", note: hasEng ? fmtRate(rates.interview_rate) : "—" },
+  ];
+  steps.forEach(s => {
+    const row = document.createElement("div");
+    row.className = "funnel-step";
+
+    const name = document.createElement("span");
+    name.className = "funnel-step-name";
+    name.textContent = s.name;
+
+    const track = document.createElement("span");
+    track.className = "funnel-track";
+    const fill = document.createElement("span");
+    fill.className = "funnel-fill";
+    const widthPct = s.count > 0 ? Math.max(1, (s.count / base) * 100) : 0;
+    fill.style.width = `${widthPct}%`;
+    fill.style.backgroundColor = safeColor(s.color);
+    track.appendChild(fill);
+
+    const metric = document.createElement("span");
+    metric.className = "funnel-metric";
+    const bold = document.createElement("b");
+    bold.textContent = hasEng || s.name === "有效投递" ? s.count.toLocaleString() : "—";
+    metric.append(bold, document.createTextNode(s.note));
+
+    row.append(name, track, metric);
+    stepsEl.appendChild(row);
+  });
+
+  const footer = document.getElementById("funnelFooter");
+  const left = document.createElement("span");
+  left.textContent =
+    `已剔除 SKIPPED ${(f.skipped_excluded || 0).toLocaleString()} 条与批量导入簇 ` +
+    `${(f.bulk_excluded || 0).toLocaleString()} 条 · 原始记录 ${(d.total || 0).toLocaleString()} 条`;
+
+  const right = document.createElement("span");
+  const mins = Array.isArray(f.bulk_minutes) && f.bulk_minutes.length
+    ? `批量簇: ${f.bulk_minutes.join(", ")} · `
+    : "";
+  right.textContent = `${mins}失败 ${(f.failed_count || 0).toLocaleString()} 条`;
+  footer.replaceChildren(left, right);
+}
+
+function renderCompanies(compData, hasEng) {
+  const tbody = document.getElementById("companyRows");
+  tbody.replaceChildren();
+  const sumEl = document.getElementById("companySummary");
+  sumEl.textContent =
+    `共 ${(compData.total_companies || 0).toLocaleString()} 家公司（剔除 SKIPPED 与批量导入簇）`;
+
+  const items = Array.isArray(compData.items) ? compData.items : [];
+  if (!items.length) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 7;
+    td.className = "empty";
+    td.textContent = "暂无有效投递公司";
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+    return;
+  }
+
+  items.forEach(c => {
+    const tr = document.createElement("tr");
+    const engText = hasEng
+      ? `${c.read_count} / ${c.replied_count} / ${c.interview_count}`
+      : "—";
+    const cells = [
+      { text: c.company || "", wrap: true },
+      { text: String(c.applied_count ?? 0) },
+      { text: engText },
+      { text: (c.sources || []).join(", ") },
+      { text: (c.cities || []).join(", ") },
+      { text: (c.sample_jobs || []).slice(0, 2).join(" / "), wrap: true },
+      { text: (c.latest_ts || "").slice(0, 16).replace("T", " ") },
+    ];
+    cells.forEach(cell => {
+      const td = document.createElement("td");
+      if (cell.wrap) td.className = "wrap";
+      td.textContent = cell.text;
+      tr.appendChild(td);
+    });
+    tbody.appendChild(tr);
+  });
+}
+
 async function load() {
-  const d = await (await fetch("/api/overview")).json();
-  const st = d.status.find(s => s.status === "applied");
-  const sk = d.status.find(s => s.status === "skipped");
-  const fa = d.status.find(s => s.status === "failed");
-  const pct = d.total ? ((st ? st.c : 0) / d.total * 100).toFixed(1) : "0";
-  document.getElementById("kpis").innerHTML = `
-    <div class="kpi"><div class="num">${d.total.toLocaleString()}</div><div class="lab">总投递</div></div>
-    <div class="kpi"><div class="num ok">${(st ? st.c : 0).toLocaleString()}</div><div class="lab">已投递（${pct}%）</div></div>
-    <div class="kpi"><div class="num warn">${(sk ? sk.c : 0).toLocaleString()}</div><div class="lab">跳过</div></div>
-    <div class="kpi"><div class="num bad">${(fa ? fa.c : 0)}</div><div class="lab">失败</div></div>`;
+  const [d, compData] = await Promise.all([
+    fetch("/api/overview").then(r => r.json()),
+    fetch("/api/companies?page_size=10").then(r => r.json()),
+  ]);
+  renderFunnel(d);
   donut(document.getElementById("statusChart"), d.status.map(s => ({ label: s.status, value: s.c })));
   bars(document.getElementById("sourceBars"), d.sources.map(s => ({ label: s.source, value: s.c })));
   bars(document.getElementById("cityBars"), d.cities.map(c => ({ label: c.city, value: c.c })));
   bars(document.getElementById("kwBars"), d.keywords.map(k => ({ label: k.keyword, value: k.c })), "#a06bff");
   bars(document.getElementById("salaryBars"), d.salary.labels.map((lb, i) => ({ label: lb, value: d.salary.bins[i] })), "#ffb020");
-  line(document.getElementById("weekLine"), d.week.map(w => w.d.slice(5)), [{ name: "已投递", values: d.week.map(w => w.c) }]);
+
+  const weekTitle = document.getElementById("weekTitle");
+  weekTitle.textContent = d.week_anchor_date
+    ? `近 7 天有效投递 · 截至 ${d.week_anchor_date}`
+    : "近 7 天有效投递";
+  line(
+    document.getElementById("weekLine"),
+    d.week.map(w => w.d.slice(5)),
+    [{ name: "有效投递", values: d.week.map(w => w.c), color: "#34c98f" }]
+  );
+
+  renderCompanies(compData, Boolean(d.funnel && d.funnel.has_engagement_data));
 }
 load();
 </script>
