@@ -574,6 +574,119 @@ def api_trend(days: int = Query(30, ge=1, le=365)) -> dict:
     return {"sources": sources, "days": day_list}
 
 
+@app.get("/api/insights")
+def api_insights() -> dict:
+    """决策洞察：从投递记录里回答「哪些值得投、哪些被规则误伤、投的质量如何」。
+
+    全部只读查询，兼容 applications 与 applications_v2 双 schema；
+    质量趋势锚定库内 MAX(ts) 近 30 天，保证历史/合成 demo 库也能正常展示。
+    """
+    conn = _connect_ro(DB_PATH)
+    try:
+        schema = _inspect_schema(conn)
+        skip = [
+            dict(r)
+            for r in conn.execute(
+                f"""SELECT {schema.reason_expr} AS reason, COUNT(*) AS c
+                    FROM {schema.table}
+                    WHERE {schema.reason_expr} != '' AND {schema.status_expr} = 'skipped'
+                    GROUP BY reason ORDER BY c DESC LIMIT 12"""
+            ).fetchall()
+        ]
+        fit_row = conn.execute(
+            f"""SELECT
+                  COALESCE(SUM(CASE WHEN {schema.score_expr} >= 70 THEN 1 ELSE 0 END), 0) AS high,
+                  COALESCE(SUM(CASE WHEN {schema.score_expr} >= 40 AND {schema.score_expr} < 70 THEN 1 ELSE 0 END), 0) AS mid,
+                  COALESCE(SUM(CASE WHEN {schema.score_expr} < 40 OR {schema.score_expr} IS NULL THEN 1 ELSE 0 END), 0) AS low,
+                  ROUND(AVG({schema.score_expr}), 1) AS avg_score,
+                  COUNT(*) AS applied_total
+                FROM {schema.table}
+                WHERE {schema.status_expr} IN {EFFECTIVE_SQL_LIST}"""
+        ).fetchone()
+        fit = dict(fit_row) if fit_row else {
+            "high": 0, "mid": 0, "low": 0, "avg_score": None, "applied_total": 0
+        }
+
+        if schema.has_salary_cols:
+            s_rows = conn.execute(
+                f"""SELECT salary_min_k AS mk FROM {schema.table}
+                    WHERE {schema.status_expr} IN {EFFECTIVE_SQL_LIST}
+                      AND salary_min_k IS NOT NULL AND salary_min_k > 0
+                    ORDER BY salary_min_k"""
+            ).fetchall()
+            sal_vals = [float(r["mk"]) for r in s_rows]
+        else:
+            raw_rows = conn.execute(
+                f"""SELECT {schema.salary_raw_expr} AS sr FROM {schema.table}
+                    WHERE {schema.status_expr} IN {EFFECTIVE_SQL_LIST}
+                      AND {schema.salary_raw_expr} != ''"""
+            ).fetchall()
+            sal_vals = sorted(
+                v for v in (parse_salary_min_k(r["sr"]) for r in raw_rows) if v is not None
+            )
+        median_k = round(sal_vals[len(sal_vals) // 2], 1) if sal_vals else None
+
+        cities = [
+            dict(r)
+            for r in conn.execute(
+                f"""SELECT {schema.city_expr} AS city, COUNT(*) AS c,
+                           ROUND(AVG({schema.score_expr}), 1) AS avg_score
+                    FROM {schema.table}
+                    WHERE {schema.status_expr} IN {EFFECTIVE_SQL_LIST}
+                      AND {schema.city_expr} != ''
+                    GROUP BY city ORDER BY c DESC LIMIT 6"""
+            ).fetchall()
+        ]
+        keywords = [
+            dict(r)
+            for r in conn.execute(
+                f"""SELECT {schema.keyword_expr} AS keyword, COUNT(*) AS c,
+                           ROUND(AVG({schema.score_expr}), 1) AS avg_score
+                    FROM {schema.table}
+                    WHERE {schema.status_expr} IN {EFFECTIVE_SQL_LIST}
+                      AND {schema.keyword_expr} != ''
+                    GROUP BY keyword ORDER BY c DESC LIMIT 6"""
+            ).fetchall()
+        ]
+
+        max_ts_row = conn.execute(
+            f"""SELECT MAX({schema.ts_expr}) AS mts FROM {schema.table}
+                WHERE {schema.status_expr} IN {EFFECTIVE_SQL_LIST}
+                  AND substr({schema.ts_expr}, 1, 10) LIKE '____-__-__'"""
+        ).fetchone()
+        anchor_date = (
+            str(max_ts_row["mts"])[:10]
+            if max_ts_row and max_ts_row["mts"]
+            else None
+        )
+        if anchor_date:
+            quality = [
+                dict(r)
+                for r in conn.execute(
+                    f"""SELECT substr({schema.ts_expr}, 1, 10) AS d,
+                               COUNT(*) AS c,
+                               ROUND(AVG({schema.score_expr}), 1) AS avg_score
+                        FROM {schema.table}
+                        WHERE {schema.status_expr} IN {EFFECTIVE_SQL_LIST}
+                          AND substr({schema.ts_expr}, 1, 10) >= date(?, '-29 days')
+                          AND substr({schema.ts_expr}, 1, 10) <= ?
+                        GROUP BY d ORDER BY d""",
+                    (anchor_date, anchor_date),
+                ).fetchall()
+            ]
+        else:
+            quality = []
+    finally:
+        conn.close()
+
+    return {
+        "skip_reasons": skip,
+        "fit": fit,
+        "median_salary_k": median_k,
+        "top_cities": cities,
+        "top_keywords": keywords,
+        "quality_trend": quality,
+    }
 @app.get("/api/detail")
 def api_detail(
     page: int = Query(1, ge=1),
@@ -796,6 +909,11 @@ def page_index() -> FileResponse:
 @app.get("/trend", include_in_schema=False)
 def page_trend() -> FileResponse:
     return FileResponse(STATIC_DIR / "trend.html")
+
+
+@app.get("/insights", include_in_schema=False)
+def page_insights() -> FileResponse:
+    return FileResponse(STATIC_DIR / "insights.html")
 
 
 @app.get("/detail", include_in_schema=False)

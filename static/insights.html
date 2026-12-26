@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>求职数据仪表盘 · 决策洞察</title>
+<link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+<header>
+  <h1>📊 求职数据仪表盘</h1>
+  <a href="/">总览</a>
+  <a href="/insights" class="active">洞察</a>
+  <a href="/trend">趋势</a>
+  <a href="/detail">明细</a>
+</header>
+<main>
+  <div class="kpis" id="kpis"></div>
+  <div class="grid2">
+    <div class="panel"><h2>✂️ 跳过归因 — 什么规则砍掉了最多机会</h2><div id="skipBars"></div></div>
+    <div class="panel"><h2>🎯 投递质量分布（JD 匹配分）</h2><div class="donut-wrap" id="fitDonut"></div>
+      <p class="hint">≥70 高匹配 / 40-69 中等 / &lt;40 低匹配。低分投得多 = 在凑数，规则值得收紧。</p></div>
+  </div>
+  <div class="grid2" style="margin-top:14px">
+    <div class="panel"><h2>🏙 高分机会在哪 — 城市（投递量 TOP6 × 平均匹配分）</h2>
+      <table class="insight-tbl"><thead><tr><th>城市</th><th>投递量</th><th>平均匹配分</th></tr></thead><tbody id="cityRows"></tbody></table></div>
+    <div class="panel"><h2>🔑 高分机会在哪 — 岗位关键词（TOP6 × 平均匹配分）</h2>
+      <table class="insight-tbl"><thead><tr><th>关键词</th><th>投递量</th><th>平均匹配分</th></tr></thead><tbody id="kwRows"></tbody></table></div>
+  </div>
+  <div class="panel" style="margin-top:14px"><h2>📈 近 30 天每日平均匹配分</h2><div id="qualityLine"></div></div>
+</main>
+<script src="/static/js/charts.js"></script>
+<script>
+function makeKpi(numText, numClass, labText) {
+  const card = document.createElement("div");
+  card.className = "kpi";
+  const num = document.createElement("div");
+  num.className = numClass ? `num ${numClass}` : "num";
+  num.textContent = numText;
+  const lab = document.createElement("div");
+  lab.className = "lab";
+  lab.textContent = labText;
+  card.append(num, lab);
+  return card;
+}
+
+function renderScoreTable(tbody, rows, labelKey) {
+  tbody.replaceChildren();
+  for (const item of rows) {
+    const tr = document.createElement("tr");
+    const tdName = document.createElement("td");
+    tdName.textContent = item[labelKey] || "—";
+    const tdCount = document.createElement("td");
+    tdCount.textContent = (Number(item.c) || 0).toLocaleString();
+    const tdScore = document.createElement("td");
+    const avg = item.avg_score;
+    if (avg == null) {
+      tdScore.textContent = "—";
+    } else {
+      tdScore.className = avg >= 60 ? "score-hi" : avg >= 50 ? "score-mid" : "score-lo";
+      tdScore.textContent = String(avg);
+    }
+    tr.append(tdName, tdCount, tdScore);
+    tbody.append(tr);
+  }
+}
+
+async function load() {
+  const d = await (await fetch("/api/insights")).json();
+  const high = Number(d.fit.high) || 0;
+  const mid = Number(d.fit.mid) || 0;
+  const low = Number(d.fit.low) || 0;
+  const total = Number(d.fit.applied_total) || 0;
+  const denom = total || 1;
+  document.getElementById("kpis").replaceChildren(
+    makeKpi(total.toLocaleString(), "", "有效投递"),
+    makeKpi(high.toLocaleString(), "ok", `高匹配(≥70) ${(high / denom * 100).toFixed(0)}%`),
+    makeKpi(low.toLocaleString(), "warn", `低匹配(<40) ${(low / denom * 100).toFixed(0)}%`),
+    makeKpi(d.median_salary_k != null ? `${d.median_salary_k}K` : "—", "", "投递薪资中位")
+  );
+  bars(document.getElementById("skipBars"),
+    (d.skip_reasons || []).map(r => ({ label: r.reason, value: r.c })), "#ff6b6b");
+  donut(document.getElementById("fitDonut"), [
+    { label: "高匹配(≥70)", value: high },
+    { label: "中等(40-69)", value: mid },
+    { label: "低匹配(<40)", value: low },
+  ]);
+  renderScoreTable(document.getElementById("cityRows"), d.top_cities || [], "city");
+  renderScoreTable(document.getElementById("kwRows"), d.top_keywords || [], "keyword");
+  const qt = d.quality_trend || [];
+  line(document.getElementById("qualityLine"),
+    qt.map(q => q.d.slice(5)),
+    [
+      { name: "平均匹配分", values: qt.map(q => q.avg_score || 0), color: "#4f8cff" },
+      { name: "投递量(×10)", values: qt.map(q => (q.c || 0) * 10), color: "#ffb020" },
+    ]);
+}
+load();
+</script>
+</body>
+</html>

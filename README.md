@@ -6,7 +6,9 @@
   <b>🌐 AI 智能求职全链路套件 (Job Intelligence Suite)</b><br>
   <a href="https://github.com/Liooo0/boss-zhipin-helper">🧩 浏览器扩展 (JD即时提炼/AI回复)</a>
   &nbsp;•&nbsp;
-  <a href="https://github.com/Liooo0/job-hunter">🎯 Job Hunter (规则引擎/精准拟真投递)</a>
+  <a href="https://github.com/Liooo0/jobhunter-engine">⚙️ 评分引擎 (零依赖五维打分)</a>
+  &nbsp;•&nbsp;
+  <a href="https://github.com/Liooo0/job-fit-skill">🎯 Agent Skill (简历×JD分析)</a>
   &nbsp;•&nbsp;
   <b>📊 决策仪表盘 (4.7 万条岗位判定记录)</b>
 </p>
@@ -34,7 +36,7 @@ python3 scripts/make_demo_db.py   # 可选：重新生成 demo 数据（固定 s
 uvicorn app:app --port 8001
 ```
 
-打开 <http://127.0.0.1:8001>，总览 / 趋势 / 明细三个页面都有数据。健康检查：
+打开 <http://127.0.0.1:8001>，总览 / 洞察 / 趋势 / 明细四个页面都有数据。健康检查：
 
 ```bash
 curl -s http://127.0.0.1:8001/api/healthz
@@ -69,6 +71,7 @@ docker compose up --build
 | 页面 | 内容 |
 | --- | --- |
 | 📊 总览 `/` | KPI（总投递/已投/跳过/失败）、状态环形图、来源/城市/关键词 Top10、薪资分布直方图、近7天投递折线 |
+| 💡 洞察 `/insights` | **决策层**：跳过归因(哪些排除规则砍掉最多机会)、投递质量分布(JD 匹配分三段)、高分城市/关键词排行、投递薪资中位、30 天匹配分趋势 |
 | 📈 趋势 `/trend` | 按天投递量折线（来源拆分 + 已投递数），7/30/90 天切换 |
 | 📋 明细 `/detail` | 全字段表格 + 城市/来源/状态/关键词筛选 + 分页 |
 
@@ -84,13 +87,7 @@ docker compose up --build
 | 4 | — | — | — | 都没有：报错并提示 `python3 scripts/make_demo_db.py` |
 
 - **demo（仓库内置，外部 clone 默认）**：`demo/jobintel_demo.db`，1200 行合成脱敏数据，由 `scripts/make_demo_db.py` 生成（固定 `seed=20260801`，可复现），不含任何真实记录。
-- **真实库**：只读 `jobintel/data/jobintel.db`（由自动化投递脚本写入，仪表盘永不改数据）。该库是个人求职隐私数据，不进公开仓库；本机自动沿用，其他机器用环境变量 `JOBINTEL_DB` 指定。
-
-数据同步以投递主库 `~/projects/job-hunter/ab_experiment.db` 为准（JSON 日志 2026-08 起停更），更新数据：
-
-```bash
-cd ~/projects/jobintel && python3 src/sync_from_main_db.py
-```
+- **真实库**：只读本地 SQLite 投递主库（仪表盘永不改写数据）。个人求职隐私数据不进公开仓库；外部运行可通过环境变量 `JOBINTEL_DB` 指定任意符合 schema 的 SQLite 文件。
 
 ```sql
 applications(id, source, status, city, company, job,
@@ -113,7 +110,7 @@ uvicorn app:app --host 127.0.0.1 --port 8001
 JOBINTEL_DB=~/projects/jobintel/data/jobintel.db uvicorn app:app --host 127.0.0.1 --port 8001
 ```
 
-接口：`GET /api/overview`、`/api/trend`、`/api/detail`、`/api/healthz`（健康检查，返回当前使用的 DB 路径与来源 `env`/`local`/`demo`）。
+接口：`GET /api/overview`、`/api/insights`、`/api/trend`、`/api/detail`、`/api/companies`、`/api/healthz`（健康检查，返回当前使用的 DB 路径与来源 `env`/`local`/`demo`）。
 
 ## 技术说明
 
@@ -124,7 +121,7 @@ JOBINTEL_DB=~/projects/jobintel/data/jobintel.db uvicorn app:app --host 127.0.0.
 
 ## 需求与迭代
 
-详见 [docs/requirements.md](docs/requirements.md)（v0.2 规划：面试反馈录入 → 漏斗图 → 周报自动生成）。
+详见 [docs/requirements.md](docs/requirements.md)（v0.2 已落地：决策洞察页 + `/api/insights`；后续：接 job-hunter 失败追踪库做回复率漏斗、周报自动生成）。
 
 ## 安全
 
